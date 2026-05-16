@@ -7,157 +7,172 @@
 #include "hardware/adc.h"
 #include "pico/bootrom.h"
 
-//arquivo .pio
 #include "pio_matrix.pio.h"
 
-//número de LEDs
 #define NUM_PIXELS 25
-
-//pino de saída
 #define OUT_PIN 7
 
-//botão de interupção
-const uint button_0 = 5;
-const uint button_1 = 6;
+#define INTENSIDADE 0.15
 
-//vetor para criar imagem na matriz de led - 1
-// Vetor para criar imagem multicolorida na matriz de led
-// Matriz com o desenho do tabuleiro da velha (linhas brancas com 0.05 de brilho)
-double desenho_jogo_da_velha[25][3] = {
-    // Linha 1 (Topo): Espaço | Linha | Espaço | Linha | Espaço
-    {0.05, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0},
-    
-    // Linha 2: Linha horizontal completa
-    {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0},
-    
-    // Linha 3 (Meio): Espaço | Linha | Espaço | Linha | Espaço
-    {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0},
-    
-    // Linha 4: Linha horizontal completa
-    {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0},
-    
-    // Linha 5 (Base): Espaço | Linha | Espaço | Linha | Espaço
-    {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}
-};
+const uint BUTTON_A = 5;
+const uint JOYSTICK_X = 26;
+const uint JOYSTICK_Y = 27;
 
-/* Guia das posições dentro da chave {R, G, B}:
-  {1.0, 0.0, 0.0} = Vermelho
-  {0.0, 1.0, 0.0} = Verde
-  {0.0, 0.0, 1.0} = Azul
-  {0.0, 0.0, 0.0} = Apagado
-*/
-double desenho2[25] =   {1.0, 0.0, 0.0, 0.0, 1.0,
-                        0.0, 1.0, 0.0, 1.0, 0.0, 
-                        0.0, 0.0, 1.0, 0.0, 0.0,
-                        0.0, 1.0, 0.0, 1.0, 0.0,
-                        1.0, 0.0, 0.0, 0.0, 1.0};
+int tabuleiro[3][3] = {0};
+int cursor_x = 1;
+int cursor_y = 1;
+int jogador_atual = 1;
 
-//imprimir valor binário
-void imprimir_binario(int num) {
- int i;
- for (i = 31; i >= 0; i--) {
-  (num & (1 << i)) ? printf("1") : printf("0");
- }
-}
+double led_buffer[25][3] = {0};
 
-//rotina da interrupção
 static void gpio_irq_handler(uint gpio, uint32_t events){
-    printf("Interrupção ocorreu no pino %d, no evento %d\n", gpio, events);
-    printf("HABILITANDO O MODO GRAVAÇÃO");
-	reset_usb_boot(0,0); //habilita o modo de gravação do microcontrolador
+    reset_usb_boot(0,0); 
 }
 
-//rotina para definição da intensidade de cores do led
-uint32_t matrix_rgb(double b, double r, double g)
-{
-  unsigned char R, G, B;
-  R = r * 255;
-  G = g * 255;
-  B = b * 255;
-  return (G << 24) | (R << 16) | (B << 8);
+uint32_t matrix_rgb(double b, double r, double g) {
+    unsigned char R = r * 255 * INTENSIDADE;
+    unsigned char G = g * 255 * INTENSIDADE;
+    unsigned char B = b * 255 * INTENSIDADE;
+    return (G << 24) | (R << 16) | (B << 8);
 }
 
-//rotina para acionar a matrix de leds - ws2812b
-// Nova rotina para acionar a matriz de leds
-void desenho_pio(double *desenho, uint32_t valor_led, PIO pio, uint sm, double r, double g, double b){
-    for (int16_t i = 0; i < NUM_PIXELS; i++) {
-        // Pega a intensidade (ex: 0.0, 0.3, 1.0) do vetor
-        double intensidade = desenho[24-i];
-        
-        // Multiplica a intensidade desejada pela cor (b, r, g)
-        valor_led = matrix_rgb(b * intensidade, r * intensidade, g * intensidade);
-        
-        pio_sm_put_blocking(pio, sm, valor_led);
+void limpar_buffer() {
+    for(int i=0; i<25; i++) {
+        led_buffer[i][0] = 0.0;
+        led_buffer[i][1] = 0.0;
+        led_buffer[i][2] = 0.0;
     }
-    imprimir_binario(valor_led);
 }
 
-//função principal
-//função principal
-int main()
-{
+void set_pixel(int x, int y, double r, double g, double b) {
+    if (x < 0 || x > 4 || y < 0 || y > 4) return;
+    
+    int linha = 4 - y;
+    int index;
+    if (linha % 2 == 0) {
+        index = linha * 5 + (4 - x);
+    } else {
+        index = linha * 5 + x;
+    }
+    
+    led_buffer[index][0] = r;
+    led_buffer[index][1] = g;
+    led_buffer[index][2] = b;
+}
+
+void atualizar_matriz(PIO pio, uint sm) {
+    for (int i = 0; i < NUM_PIXELS; i++) {
+        double r = led_buffer[i][0];
+        double g = led_buffer[i][1];
+        double b = led_buffer[i][2];
+        pio_sm_put_blocking(pio, sm, matrix_rgb(b, r, g));
+    }
+}
+
+int checar_vencedor() {
+    for(int i=0; i<3; i++) {
+        if(tabuleiro[i][0] != 0 && tabuleiro[i][0] == tabuleiro[i][1] && tabuleiro[i][1] == tabuleiro[i][2]) return tabuleiro[i][0];
+        if(tabuleiro[0][i] != 0 && tabuleiro[0][i] == tabuleiro[1][i] && tabuleiro[1][i] == tabuleiro[2][i]) return tabuleiro[0][i];
+    }
+    if(tabuleiro[0][0] != 0 && tabuleiro[0][0] == tabuleiro[1][1] && tabuleiro[1][1] == tabuleiro[2][2]) return tabuleiro[0][0];
+    if(tabuleiro[0][2] != 0 && tabuleiro[0][2] == tabuleiro[1][1] && tabuleiro[1][1] == tabuleiro[2][0]) return tabuleiro[0][2];
+    
+    return 0;
+}
+
+void resetar_jogo() {
+    for(int y=0; y<3; y++) {
+        for(int x=0; x<3; x++) {
+            tabuleiro[y][x] = 0;
+        }
+    }
+    cursor_x = 1;
+    cursor_y = 1;
+    jogador_atual = 1;
+}
+
+int main() {
     PIO pio = pio0; 
-    bool ok;
-    uint16_t i;
-    uint32_t valor_led;
-    double r = 0.0, b = 0.0 , g = 0.0;
-
-    //coloca a frequência de clock para 128 MHz, facilitando a divisão pelo clock
-    ok = set_sys_clock_khz(128000, false);
-
-    // Inicializa todos os códigos stdio padrão que estão ligados ao binário.
+    set_sys_clock_khz(128000, false);
     stdio_init_all();
 
-    printf("iniciando a transmissão PIO");
-    if (ok) printf("clock set to %ld\n", clock_get_hz(clk_sys));
-
-    //configurações da PIO
     uint offset = pio_add_program(pio, &pio_matrix_program);
     uint sm = pio_claim_unused_sm(pio, true);
     pio_matrix_program_init(pio, sm, offset, OUT_PIN);
 
-    //inicializar o botão de interrupção - GPIO5 (Botão A)
-    gpio_init(button_0);
-    gpio_set_dir(button_0, GPIO_IN);
-    gpio_pull_up(button_0);
+    adc_init();
+    adc_gpio_init(JOYSTICK_X);
+    adc_gpio_init(JOYSTICK_Y);
 
-    //inicializar o botão - GPIO6 (Botão B)
-    gpio_init(button_1);
-    gpio_set_dir(button_1, GPIO_IN);
-    gpio_pull_up(button_1);
+    gpio_init(BUTTON_A);
+    gpio_set_dir(BUTTON_A, GPIO_IN);
+    gpio_pull_up(BUTTON_A);
 
-    // ALTERAÇÃO 1: Comente ou apague a linha abaixo para que o Botão A não resete a placa
-    // gpio_set_irq_enabled_with_callback(button_0, GPIO_IRQ_EDGE_FALL, 1, & gpio_irq_handler);
+    bool joy_movido = false;
+    bool botao_pressionado = false;
 
-    // (OPCIONAL) Se quiser passar a função de reset para o Botão B, descomente a linha abaixo:
-    // gpio_set_irq_enabled_with_callback(button_1, GPIO_IRQ_EDGE_FALL, 1, & gpio_irq_handler);
+    while (true) {
+        adc_select_input(0);
+        uint16_t vry = adc_read();
+        
+        adc_select_input(1);
+        uint16_t vrx = adc_read();
 
- while (true) {
-    
-        // Lê o Botão A (nível alto significa que NÃO está apertado)
-        if(gpio_get(button_0)) 
-        {
-            // Define a cor para o desenho 1 (Ex: Verde)
-            // Lembre-se que a ordem dos seus parâmetros no código atual é (b, r, g) na declaração, 
-            // mas na chamada original você declarou como (r, g, b) no escopo local. 
-            // Para evitar confusão, vamos passar os valores diretos para r, g, b:
-            double red = 0.5;
-            double green = 0.5; // Verde no máximo (que será escalonado pelo vetor)
-            double blue = 0.5;
+        if (vry > 3000 && !joy_movido) { cursor_y = (cursor_y > 0) ? cursor_y - 1 : 0; joy_movido = true; }
+        else if (vry < 1000 && !joy_movido) { cursor_y = (cursor_y < 2) ? cursor_y + 1 : 2; joy_movido = true; }
+        else if (vrx < 1000 && !joy_movido) { cursor_x = (cursor_x > 0) ? cursor_x - 1 : 0; joy_movido = true; }
+        else if (vrx > 3000 && !joy_movido) { cursor_x = (cursor_x < 2) ? cursor_x + 1 : 2; joy_movido = true; }
+        else if (vry >= 1000 && vry <= 3000 && vrx >= 1000 && vrx <= 3000) { joy_movido = false; }
+
+        if (!gpio_get(BUTTON_A) && !botao_pressionado) {
+            botao_pressionado = true;
             
-            desenho_pio(desenho_jogo_da_velha, valor_led, pio, sm, red, green, blue);
-        }
-        else // (nível baixo significa que o Botão A ESTÁ apertado)
-        {
-            // Define a cor para o desenho 2 (Ex: Roxo/Magenta misturando Vermelho e Azul)
-            double red = 1.0;
-            double green = 0.0;
-            double blue = 1.0;
-            
-            desenho_pio(desenho2, valor_led, pio, sm, red, green, blue);
+            if (tabuleiro[cursor_y][cursor_x] == 0) {
+                tabuleiro[cursor_y][cursor_x] = jogador_atual;
+                
+                int vencedor = checar_vencedor();
+                if (vencedor != 0) {
+                    for(int i=0; i<25; i++) {
+                        if(vencedor == 1) led_buffer[i][0] = 1.0;
+                        else led_buffer[i][2] = 1.0;
+                    }
+                    atualizar_matriz(pio, sm);
+                    sleep_ms(2000);
+                    resetar_jogo();
+                    continue;
+                }
+
+                jogador_atual = (jogador_atual == 1) ? 2 : 1;
+            }
+        } else if (gpio_get(BUTTON_A)) {
+            botao_pressionado = false;
         }
 
-        sleep_ms(500);
-        printf("\nfrequência de clock %ld\r\n", clock_get_hz(clk_sys));
+        limpar_buffer();
+
+        for(int i=0; i<5; i++) {
+            set_pixel(1, i, 0.05, 0.05, 0.05);
+            set_pixel(3, i, 0.05, 0.05, 0.05);
+            set_pixel(i, 1, 0.05, 0.05, 0.05);
+            set_pixel(i, 3, 0.05, 0.05, 0.05);
+        }
+
+        for(int y=0; y<3; y++) {
+            for(int x=0; x<3; x++) {
+                if (tabuleiro[y][x] == 1) set_pixel(x * 2, y * 2, 0.5, 0.0, 0.0);
+                if (tabuleiro[y][x] == 2) set_pixel(x * 2, y * 2, 0.0, 0.0, 0.5);
+            }
+        }
+
+        bool piscar = (time_us_32() / 200000) % 2;
+        if (piscar) {
+            if (jogador_atual == 1) set_pixel(cursor_x * 2, cursor_y * 2, 1.0, 0.0, 0.0);
+            else set_pixel(cursor_x * 2, cursor_y * 2, 0.0, 0.0, 1.0);
+        } else if (tabuleiro[cursor_y][cursor_x] != 0) {
+            set_pixel(cursor_x * 2, cursor_y * 2, 0.1, 0.1, 0.1); 
+        }
+
+        atualizar_matriz(pio, sm);
+        sleep_ms(50);
     }
 }
